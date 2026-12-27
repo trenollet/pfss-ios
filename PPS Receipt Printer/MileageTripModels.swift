@@ -7,24 +7,24 @@
 
 import Foundation
 
-enum MileageTripClassification: String, Codable, CaseIterable, Hashable {
+nonisolated enum MileageTripClassification: String, Codable, CaseIterable, Hashable {
     case unclassified
     case business
     case personal
 }
 
-enum MileageTripEntrySource: String, Codable, Hashable {
+nonisolated enum MileageTripEntrySource: String, Codable, Hashable {
     case automatic
     case manual
 }
 
-struct MileageTripClassificationChange: Codable, Hashable {
+nonisolated struct MileageTripClassificationChange: Codable, Hashable {
     let previousValue: MileageTripClassification
     let newValue: MileageTripClassification
     let changedAt: Date
 }
 
-struct MileageTripPoint: Codable, Hashable {
+nonisolated struct MileageTripPoint: Codable, Hashable {
     let latitude: Double
     let longitude: Double
     let timestamp: Date
@@ -49,18 +49,18 @@ struct MileageTripPoint: Codable, Hashable {
     }
 }
 
-struct MileageTripAccuracySummary: Codable, Hashable {
+nonisolated struct MileageTripAccuracySummary: Codable, Hashable {
     let acceptedPointCount: Int
     let rejectedPointCount: Int
     let averageHorizontalAccuracyMeters: Double
 }
 
-struct MileageTripCoordinate: Codable, Hashable {
+nonisolated struct MileageTripCoordinate: Codable, Hashable {
     let latitude: Double
     let longitude: Double
 }
 
-struct MileageTrip: Identifiable, Codable, Hashable {
+nonisolated struct MileageTrip: Identifiable, Codable, Hashable {
     let id: UUID
     let accountID: UUID
     let userID: UUID
@@ -93,7 +93,7 @@ struct MileageTrip: Identifiable, Codable, Hashable {
     }
 }
 
-struct MileageTrackingContext: Codable, Hashable {
+nonisolated struct MileageTrackingContext: Codable, Hashable {
     let accountID: UUID
     let userID: UUID
     let deviceID: UUID
@@ -112,7 +112,7 @@ struct MileageTrackingContext: Codable, Hashable {
     }
 }
 
-struct MileageDetectionConfiguration: Codable, Hashable {
+nonisolated struct MileageDetectionConfiguration: Codable, Hashable {
     var startDisplacementMeters = 30.48
     var startSpeedMetersPerSecond = 4.4704
     var requiredConsecutiveStartSamples = 3
@@ -125,14 +125,14 @@ struct MileageDetectionConfiguration: Codable, Hashable {
     var detectionVersion = 1
 }
 
-enum MileageTrackingState: String, Codable, Hashable {
+nonisolated enum MileageTrackingState: String, Codable, Hashable {
     case idle
     case arming
     case tracking
     case stopping
 }
 
-enum MileageDetectionEvent: Equatable {
+nonisolated enum MileageDetectionEvent: Equatable {
     case stateChanged(MileageTrackingState)
     case tripStarted(id: UUID, at: Date)
     case tripCompleted(MileageTrip)

@@ -6,6 +6,7 @@
 import XCTest
 @testable import PPS_Receipt_Printer
 
+@MainActor
 final class SynchronizationRecoverySummaryTests: XCTestCase {
     func testSummaryExplainsRoutineRecoveryAsOneResult() {
         let summary = SynchronizationRecoverySummary(

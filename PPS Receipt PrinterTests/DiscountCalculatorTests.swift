@@ -3,6 +3,7 @@ import PDFKit
 import Testing
 @testable import PPS_Receipt_Printer
 
+@MainActor
 struct DiscountCalculatorTests {
     @Test func fixedAndPercentageDiscountsProduceSameExpectedAmount() {
         #expect(DiscountCalculator.amount(subtotal: 500, method: .fixedAmount, inputValue: 75) == 75)

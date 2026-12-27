@@ -687,6 +687,69 @@ final class OfflineWorkflowIntegrationTests: XCTestCase {
         })
     }
 
+    func testMyDayCatchesUpWhileTravelUploadIsInFlight() async throws {
+        let queue = OfflineOperationQueue(persistence: MemoryQueuePersistence())
+        let store = AppDataStore(
+            offlineOperationQueue: queue,
+            offlineSynchronizationMode: .queueRemoteOperations,
+            persistenceEnabled: false
+        )
+        let job = makeJob(number: "JOB-RAPID-STAGES")
+        store.addJob(job)
+        store.synchronizeChangedRecordsIfNeeded()
+        try queue.replaceAll(with: [])
+        let myDay = FieldOperationsWorkflowCoordinator(store: store)
+        func tap(_ action: JobWorkflowAction) {
+            XCTAssertTrue(myDay.performWorkflowAction(
+                jobID: job.id, action: action, employeeID: technicianID
+            ))
+            // The in-memory fixture skips saveData's normal change capture.
+            store.synchronizeChangedRecordsIfNeeded()
+        }
+        tap(.startTravel)
+        let adapter = WorkflowUploadProbe()
+        let service = OfflineSynchronizationService(
+            queue: queue, connectivity: adapter, adapter: adapter
+        )
+        adapter.onFirstJobUpload = { travel in
+            tap(.markArrived)
+            XCTAssertEqual(myDay.workflowContext(for: job.id)?.currentState, .settingUp)
+            tap(.startWork)
+            XCTAssertEqual(myDay.workflowContext(for: job.id)?.currentState, .working)
+            var echo = travel
+            echo.metadata["remoteRevision"] = "r1"
+            _ = store.reconcilePendingOperationsBeforeUpload(with: [echo])
+            store.applyRemoteRecordOperations([echo], fromChangeFeed: true)
+            XCTAssertEqual(myDay.workflowContext(for: job.id)?.currentState, .working)
+        }
+        await service.processPendingOperations()
+        await service.processPendingOperations()
+        XCTAssertEqual(adapter.jobs.map(\.baseRevision), [nil, "r1", "r2"])
+        XCTAssertTrue(queue.operations.allSatisfy { $0.status == .synchronized })
+        XCTAssertEqual(myDay.workflowContext(for: job.id)?.currentState, .working)
+
+        // A later poll can replay the whole sequence, even after all uploads
+        // finished. Neither the screen nor the next save's revision may regress.
+        let key = store.synchronizationKey(type: .job, id: job.id)
+        var latest = try XCTUnwrap(adapter.jobs.last)
+        latest.metadata["remoteRevision"] = "r3"
+        store.applyRemoteRecordOperations([latest], fromChangeFeed: true)
+        var travel = try XCTUnwrap(adapter.jobs.first)
+        travel.metadata["remoteRevision"] = "r1"
+        store.applyRemoteRecordOperations([travel], fromChangeFeed: true)
+        XCTAssertEqual(myDay.workflowContext(for: job.id)?.currentState, .working)
+        XCTAssertEqual(store.synchronizedRecordRevisions[key], "r3")
+
+        // A distinct server operation must still be applied, even if it
+        // carries the same workflow state as an earlier local save.
+        var otherDevice = travel
+        otherDevice.id = UUID()
+        otherDevice.metadata["remoteRevision"] = "r4"
+        store.applyRemoteRecordOperations([otherDevice], fromChangeFeed: true)
+        XCTAssertEqual(myDay.workflowContext(for: job.id)?.currentState, .traveling)
+        XCTAssertEqual(store.synchronizedRecordRevisions[key], "r4")
+    }
+
     private func makeJob(
         number: String,
         workflowState: JobWorkflowState = .notStarted,
@@ -722,5 +785,26 @@ private final class MemoryQueuePersistence: OfflineOperationQueuePersistence {
 
     func save(_ data: Data) throws {
         self.data = data
+    }
+}
+
+@MainActor
+private final class WorkflowUploadProbe: OfflineSynchronizationAdapter, OfflineConnectivityMonitoring {
+    var status: OfflineConnectivityStatus { .online }
+    var isConnected: Bool { true }
+    var onStatusChanged: ((OfflineConnectivityStatus) -> Void)?
+    func start() {}
+    func stop() {}
+
+    var onFirstJobUpload: ((PendingOfflineOperation) -> Void)?
+    var jobs: [PendingOfflineOperation] = []
+
+    func synchronize(operation: PendingOfflineOperation) async -> OfflineSynchronizationAdapterResult {
+        guard operation.entityType == .job, operation.type == .recordMutation else {
+            return .synchronized(remoteRevision: nil)
+        }
+        jobs.append(operation)
+        if jobs.count == 1 { onFirstJobUpload?(operation) }
+        return .synchronized(remoteRevision: "r\(jobs.count)")
     }
 }

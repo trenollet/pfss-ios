@@ -3,6 +3,7 @@ import PDFKit
 import Testing
 @testable import PPS_Receipt_Printer
 
+@MainActor
 struct PressureWashingPricingCalculatorTests {
     @Test func standardRatesProduceExpectedPrices() throws {
         #expect(try PressureWashingPricingCalculator.calculate(squareFeet: 2_000, ratePerSquareFoot: 0.45).totalPrice == 900)

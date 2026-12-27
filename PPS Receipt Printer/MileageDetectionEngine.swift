@@ -7,7 +7,7 @@
 
 import Foundation
 
-struct MileageDetectionEngine: Codable {
+nonisolated struct MileageDetectionEngine: Codable {
     private(set) var state: MileageTrackingState = .idle
     private(set) var rejectedPointCount = 0
 

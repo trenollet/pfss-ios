@@ -2433,7 +2433,7 @@ private final class PFSSCloudSnapshotPublisher {
             let recovery = store.reconcilePendingOperationsBeforeUpload(
                 with: page.operations
             )
-            store.applyRemoteRecordOperations(page.operations)
+            store.applyRemoteRecordOperations(page.operations, fromChangeFeed: true)
             pulled += page.operations.count
             alreadyReflected += recovery.alreadyReflected
             superseded += recovery.superseded

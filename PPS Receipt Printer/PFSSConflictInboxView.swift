@@ -626,7 +626,7 @@ enum PFSSQuarantineInbox {
     static func unresolvedItems(
         in operations: [PendingOfflineOperation]
     ) -> [PFSSQuarantineInboxItem] {
-        operations.filter(isUnresolvedServerQuarantine)
+        operations.filter { isUnresolvedServerQuarantine($0) }
         .map(PFSSQuarantineInboxItem.init)
         .sorted { $0.detectedAt < $1.detectedAt }
     }

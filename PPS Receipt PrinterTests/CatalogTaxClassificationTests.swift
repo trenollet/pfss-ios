@@ -1,6 +1,7 @@
 import XCTest
 @testable import PPS_Receipt_Printer
 
+@MainActor
 final class CatalogTaxClassificationTests: XCTestCase {
     func testLegacyLineItemDecodesWithoutInventingClassification() throws {
         let id = UUID()

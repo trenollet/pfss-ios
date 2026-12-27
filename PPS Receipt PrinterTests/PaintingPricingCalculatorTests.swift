@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import PPS_Receipt_Printer
 
+@MainActor
 struct PaintingPricingCalculatorTests {
     @Test func defaultPaintingRatesUseExpectedPrices() throws {
         let settings = PaintingPricingSettings(

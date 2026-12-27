@@ -457,3 +457,21 @@ diagnostics, build products, rendering output, artwork packages, artwork helper
 scripts, and Wrangler cache data were preserved in the working directory but
 excluded from the Phase 21 commit. Main-branch integration remains a separate
 explicitly authorized step.
+
+### Build 21.1.70 — My Day rapid workflow recovery
+
+Reconstructed from 21.1.68 after the 21.1.69 source could not be recovered.
+In the old build, starting work before the travel upload finished allowed
+the travel change to put the job back into Traveling. The change feed now
+checks the original operation ID and local queue order for jobs and
+assignments. An earlier local save cannot replace a later uncancelled save.
+An independent server operation still applies. No Worker or schema change
+is required. This build also includes Swift concurrency fixes for mileage
+persistence, quarantine filtering and unit tests.
+
+Regression test: testMyDayCatchesUpWhileTravelUploadIsInFlight. The test
+advances Start Travel, Arrive (setup), and Start Work while the first job
+upload is in progress, then checks revision order, delayed replay and a
+separate server update. Both simulator destinations passed 399 unit tests.
+The local Cloudflare Worker and D1 replay accepted the synthetic job and
+three transitions in order, including an idempotent travel retry.

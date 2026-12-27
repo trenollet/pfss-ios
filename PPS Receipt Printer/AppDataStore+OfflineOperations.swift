@@ -568,7 +568,27 @@ extension AppDataStore {
         }
     }
 
-    func applyRemoteRecordOperations(_ operations: [PendingOfflineOperation]) {
+    private func laterWorkflowSave(
+        after echo: PendingOfflineOperation
+    ) -> PendingOfflineOperation? {
+        guard echo.entityType == .job || echo.entityType == .assignment,
+              let id = echo.entityID,
+              let original = offlineOperationQueue.operation(id: echo.id),
+              original.type == .recordMutation,
+              original.entityType == echo.entityType, original.entityID == id else {
+            return nil
+        }
+        return offlineOperationQueue.operations.last {
+            $0.sequenceNumber > original.sequenceNumber &&
+            $0.type == .recordMutation && $0.entityType == echo.entityType &&
+            $0.entityID == id && $0.status != .cancelled
+        }
+    }
+
+    func applyRemoteRecordOperations(
+        _ operations: [PendingOfflineOperation],
+        fromChangeFeed: Bool = false
+    ) {
         applyRemoteConflictResolutionReceipts(operations)
         let recordOperations = operations.filter {
             $0.type == .recordMutation && $0.actionName == "upsertRecord"
@@ -588,6 +608,18 @@ extension AppDataStore {
                 operation.payload,
                 decoder: Self.recordSynchronizationDecoder
             ) else { continue }
+            // The change feed includes our own uploads. A travel receipt can
+            // arrive after the technician has already started work. Keep the
+            // newer local snapshot, but retain the acknowledged base revision.
+            if fromChangeFeed, let later = laterWorkflowSave(after: operation) {
+                if later.status != .synchronized,
+                   let revision = operation.metadata["remoteRevision"] {
+                    synchronizedRecordRevisions[
+                        synchronizationKey(type: mutation.entityType, id: mutation.entityID)
+                    ] = revision
+                }
+                continue
+            }
             applyRemoteRecordMutation(mutation)
             if let revision = operation.metadata["remoteRevision"] {
                 synchronizedRecordRevisions[

@@ -14,7 +14,7 @@ final class MileageTripRepository: ObservableObject {
 
     @Published private(set) var trips: [MileageTrip] = []
 
-    private struct StoredMileageData: Codable, @unchecked Sendable {
+    nonisolated private struct StoredMileageData: Codable, Sendable {
         var trips: [MileageTrip]
         var activeEngine: MileageDetectionEngine?
         var pendingTripIDs: Set<UUID>?
