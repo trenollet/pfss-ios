@@ -750,6 +750,72 @@ final class OfflineWorkflowIntegrationTests: XCTestCase {
         XCTAssertEqual(store.synchronizedRecordRevisions[key], "r4")
     }
 
+    func testMyDayMoveSurvivesOldJobAndAssignmentDuringUpload() throws {
+        let queue = OfflineOperationQueue(persistence: MemoryQueuePersistence())
+        let store = AppDataStore(
+            offlineOperationQueue: queue,
+            offlineSynchronizationMode: .queueRemoteOperations,
+            persistenceEnabled: false
+        )
+        var job = makeJob(number: "JOB-MOVE")
+        job.assignmentSchedulingMode = .fixedTime
+        job.scheduledDate = try XCTUnwrap(Calendar.current.date(from:
+            DateComponents(year: 2026, month: 12, day: 29, hour: 8)))
+        store.addJob(job)
+        store.synchronizeChangedRecordsIfNeeded()
+        let previous = queue.operations.filter { $0.entityType == .job || $0.entityType == .assignment }
+        XCTAssertEqual(previous.count, 2)
+        try queue.replaceAll(with: [])
+        var moved = job
+        moved.scheduledDate = try XCTUnwrap(Calendar.current.date(from:
+            DateComponents(year: 2026, month: 12, day: 31, hour: 8, minute: 30)))
+        XCTAssertTrue(store.updateJobWorkdaySchedule(
+            jobID: job.id, originalDate: job.scheduledDate, updatedJob: moved
+        ))
+        store.synchronizeChangedRecordsIfNeeded()
+        XCTAssertEqual(queue.operations.count, 2)
+        XCTAssertEqual(store.jobs.first?.scheduledDate, moved.scheduledDate)
+        XCTAssertEqual(Set(queue.operations.compactMap { $0.metadata["commandName"] }),
+                       ["job.reschedule", "assignment.reschedule"])
+        for old in previous {
+            _ = store.reconcilePendingOperationsBeforeUpload(with: [old])
+            store.applyRemoteRecordOperations([old], fromChangeFeed: true)
+            XCTAssertEqual(store.jobs.first?.scheduledDate, moved.scheduledDate)
+            XCTAssertEqual(store.assignment(forJobID: job.id)?.scheduling.fixedStartDate, moved.scheduledDate)
+        }
+        XCTAssertEqual(queue.operations.filter { !$0.status.isTerminal }.count, 2)
+        try queue.replaceAll(with: [])
+        store.applyRemoteRecordOperations(previous, fromChangeFeed: true)
+        XCTAssertEqual(store.jobs.first?.scheduledDate, job.scheduledDate)
+    }
+
+    func testMoveRejectsInvalidWindowAndIgnoresArchivedAssignmentOnRefresh() throws {
+        let store = AppDataStore(persistenceEnabled: false)
+        var job = makeJob(number: "JOB-MOVE-HISTORY")
+        job.assignmentSchedulingMode = .fixedTime
+        store.addJob(job)
+        var archived = try XCTUnwrap(store.assignment(forJobID: job.id))
+        archived.id = UUID()
+        archived.assignmentNumber += "-OLD"
+        archived.lifecycleStatus = .archived
+        var moved = job
+        moved.scheduledDate = job.scheduledDate.addingTimeInterval(1800)
+        moved.assignmentSchedulingMode = .arrivalWindow
+        moved.arrivalWindowEnd = job.scheduledDate
+        XCTAssertFalse(store.updateJobWorkdaySchedule(
+            jobID: job.id, originalDate: job.scheduledDate, updatedJob: moved
+        ))
+        XCTAssertEqual(store.jobs.first?.scheduledDate, job.scheduledDate)
+        moved.assignmentSchedulingMode = .fixedTime
+        moved.arrivalWindowEnd = nil
+        XCTAssertTrue(store.updateJobWorkdaySchedule(
+            jobID: job.id, originalDate: job.scheduledDate, updatedJob: moved
+        ))
+        try store.assignmentStore.replaceAll(with: store.assignmentStore.assignments + [archived])
+        XCTAssertEqual(store.jobs.first?.scheduledDate, moved.scheduledDate)
+        XCTAssertEqual(store.assignment(forJobID: job.id)?.scheduling.fixedStartDate, moved.scheduledDate)
+    }
+
     private func makeJob(
         number: String,
         workflowState: JobWorkflowState = .notStarted,

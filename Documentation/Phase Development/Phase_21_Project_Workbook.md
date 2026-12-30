@@ -475,3 +475,16 @@ upload is in progress, then checks revision order, delayed replay and a
 separate server update. Both simulator destinations passed 399 unit tests.
 The local Cloudflare Worker and D1 replay accepted the synthetic job and
 three transitions in order, including an idempotent travel retry.
+
+### Build 21.1.71 — Moving a scheduled workday
+
+My Day and Calendar validate the assignment before saving the move and
+report a failed save. A pending move survives replay of its previous job
+and assignment snapshots. Archived assignments no longer override active
+ones, and a moved generated visit keeps its own schedule during replanning.
+
+The simulator passed 402 tests. An isolated Cloudflare tenant accepted a
+synthetic move from December 29 at 8 AM to December 31 at 8:30 AM Central.
+Retries returned the same revisions. A fresh read showed both new times,
+and replaying the change feed in the simulator preserved the move and
+cleared the pending operations. No Worker deployment or migration was needed.

@@ -135,6 +135,10 @@ extension AppDataStore {
     /// method is safe because every occurrence has a stable key and UUID.
     func materializeRecurringWorkHorizon(generatedAt: Date = Date()) {
         let engine = RecurringWorkEngine()
+        let movedVisits = Set(assignmentStore.assignments.compactMap { assignment in
+            assignment.lifecycleStatus == .active && assignment.scheduling.isOccurrenceOverride == true
+                ? assignment.jobID : nil
+        })
         var materializedJobs = jobs
         var didChangeJobs = false
 
@@ -205,7 +209,8 @@ extension AppDataStore {
                     materializedJobs[existingIndex].recurrenceSeriesID = template.id
                     materializedJobs[existingIndex].recurringWorkTemplateID = template.id
                     materializedJobs[existingIndex].recurringWorkOccurrenceKey = occurrence.occurrenceKey
-                    if occurrence.occurrenceIndex >= (template.scheduleStartIndex ?? 0),
+                    if !movedVisits.contains(materializedJobs[existingIndex].id),
+                       occurrence.occurrenceIndex >= (template.scheduleStartIndex ?? 0),
                        isReplaceableRecurringOccurrence(
                            materializedJobs[existingIndex],
                            templateID: template.id

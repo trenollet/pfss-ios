@@ -444,6 +444,33 @@ struct RecurringWorkEngineTests {
         }) == true)
     }
 
+    @MainActor
+    @Test func movedGeneratedVisitSurvivesReloadAndReplanning() throws {
+        let anchor = try testDate(year: 2026, month: 12, day: 22)
+        var template = makeTemplate(anchor: anchor, rule: .weekly)
+        template.endCondition = .occurrenceCount(3)
+        let store = AppDataStore(persistenceEnabled: false)
+        store.recurringWorkTemplates = [template]
+        store.materializeRecurringWorkHorizon(generatedAt: anchor)
+        var visit = try #require(store.jobs.first { $0.recurrenceSequence == 1 })
+        let original = visit.scheduledDate
+        let next = try #require(store.jobs.first { $0.recurrenceSequence == 2 })
+        visit.scheduledDate = original.addingTimeInterval(2 * 86400 + 1800)
+        visit.assignmentSchedulingMode = .fixedTime
+        #expect(store.updateJobWorkdaySchedule(
+            jobID: visit.id, originalDate: original, updatedJob: visit
+        ))
+        let restored = AppDataStore(persistenceEnabled: false)
+        restored.jobs = try JSONDecoder().decode([JobRecord].self, from: JSONEncoder().encode(store.jobs))
+        let assignments = try JSONEncoder().encode(store.assignmentStore.assignments)
+        try restored.assignmentStore.replaceAll(with: JSONDecoder().decode([Assignment].self, from: assignments))
+        restored.recurringWorkTemplates = [template]
+        restored.materializeRecurringWorkHorizon(generatedAt: anchor)
+        #expect(restored.jobs.filter { $0.id == visit.id }.map(\.scheduledDate) == [visit.scheduledDate])
+        #expect(restored.assignment(forJobID: visit.id)?.scheduling.fixedStartDate == visit.scheduledDate)
+        #expect(restored.jobs.first { $0.id == next.id }?.scheduledDate == next.scheduledDate)
+    }
+
     private func makeTemplate(
         anchor: Date,
         rule: RecurringWorkRule

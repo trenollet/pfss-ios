@@ -10,6 +10,10 @@ import Foundation
 struct AssignmentScheduling: Codable, Hashable {
     var mode: AssignmentSchedulingMode
 
+    /// A manual move applies to this generated visit only. Older schedules
+    /// have no override and continue to follow the recurring template.
+    var isOccurrenceOverride: Bool? = nil
+
     /// Calendar day on which the work is intended to occur.
     ///
     /// Required for fixed-time, arrival-window, and flexible-day assignments.

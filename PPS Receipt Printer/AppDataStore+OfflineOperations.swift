@@ -585,6 +585,27 @@ extension AppDataStore {
         }
     }
 
+    // A feed page can replay the pre-move record even when its operation
+    // is no longer in this device's queue. Only suppress an exact base
+    // snapshot. Different remote edits still go through normal reconciliation.
+    private func replaysPendingMoveBase(_ mutation: OfflineRecordMutationPayload) -> Bool {
+        guard mutation.entityType == .job || mutation.entityType == .assignment else { return false }
+        return offlineOperationQueue.operations.contains { operation in
+            guard operation.type == .recordMutation,
+                  operation.entityType == mutation.entityType,
+                  operation.entityID == mutation.entityID,
+                  [.pending, .synchronizing, .waitingForRetry].contains(operation.status),
+                  let envelope = try? operation.payload.decode(
+                      SynchronizationMutationEnvelope.self, decoder: Self.recordSynchronizationDecoder
+                  ), envelope.baseRecordData == mutation.recordData else { return false }
+            let scheduleFields: Set<String> = mutation.entityType == .assignment
+                ? ["scheduling"]
+                : ["scheduledDate", "assignmentSchedulingMode", "arrivalWindowEnd",
+                   "completionDeadline", "additionalScheduledDates", "additionalWorkdaySchedules"]
+            return !scheduleFields.isDisjoint(with: envelope.changedFields)
+        }
+    }
+
     func applyRemoteRecordOperations(
         _ operations: [PendingOfflineOperation],
         fromChangeFeed: Bool = false
@@ -620,7 +641,9 @@ extension AppDataStore {
                 }
                 continue
             }
-            applyRemoteRecordMutation(mutation)
+            if !fromChangeFeed || !replaysPendingMoveBase(mutation) {
+                applyRemoteRecordMutation(mutation)
+            }
             if let revision = operation.metadata["remoteRevision"] {
                 synchronizedRecordRevisions[
                     synchronizationKey(

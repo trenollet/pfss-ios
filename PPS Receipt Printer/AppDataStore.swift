@@ -184,6 +184,7 @@ final class AppDataStore: ObservableObject {
     /// deferred until the whole page has been applied so scrolling and touch
     /// tracking are not blocked by one full database write per record.
     var isDeferringRemoteBatchPersistence = false
+    private var isMovingJob = false
     var synchronizedRecordState: [String: Data] = [:]
     var synchronizedRecordRevisions: [String: String] = [:]
     private var hasInitializedSynchronizedRecordState = false
@@ -268,6 +269,8 @@ final class AppDataStore: ObservableObject {
         synchronizeAssignmentsFromJobs()
 
         assignmentStore.onAssignmentsChanged = { [weak self] assignments in
+            // A move publishes the updated Job and Assignment together below.
+            guard self?.isMovingJob != true else { return }
             self?.synchronizeJobsFromAssignments(assignments)
             self?.saveData()
         }
@@ -703,16 +706,10 @@ final class AppDataStore: ObservableObject {
     /// template or regenerating any later occurrences in the series.
     @discardableResult
     func updateSingleJobOccurrenceSchedule(_ updatedJob: JobRecord) -> Bool {
-        guard let index = jobs.firstIndex(where: { $0.id == updatedJob.id }) else {
-            return false
-        }
-
-        jobs[index].assignmentSchedulingMode = updatedJob.assignmentSchedulingMode
-        jobs[index].scheduledDate = updatedJob.scheduledDate
-        jobs[index].arrivalWindowEnd = updatedJob.arrivalWindowEnd
-        jobs[index].completionDeadline = updatedJob.completionDeadline
-        synchronizeAssignmentsFromJobs()
-        return true
+        guard let original = jobs.first(where: { $0.id == updatedJob.id }) else { return false }
+        return updateJobWorkdaySchedule(
+            jobID: original.id, originalDate: original.scheduledDate, updatedJob: updatedJob
+        )
     }
 
     @discardableResult
@@ -722,35 +719,60 @@ final class AppDataStore: ObservableObject {
         updatedJob: JobRecord
     ) -> Bool {
         guard let index = jobs.firstIndex(where: { $0.id == jobID }) else { return false }
+        var job = jobs[index]
         let calendar = Calendar.current
-        let conflictsWithAnotherWorkday = jobs[index].allScheduledWorkDates.contains { date in
+        let conflictsWithAnotherWorkday = job.allScheduledWorkDates.contains { date in
             !calendar.isDate(date, inSameDayAs: originalDate) &&
                 calendar.isDate(date, inSameDayAs: updatedJob.scheduledDate)
         }
         guard !conflictsWithAnotherWorkday else { return false }
-        if calendar.isDate(jobs[index].scheduledDate, inSameDayAs: originalDate) {
-            jobs[index].assignmentSchedulingMode = updatedJob.assignmentSchedulingMode
-            jobs[index].scheduledDate = updatedJob.scheduledDate
-            jobs[index].arrivalWindowEnd = updatedJob.arrivalWindowEnd
-            jobs[index].completionDeadline = updatedJob.completionDeadline
-        } else if let dateIndex = jobs[index].additionalWorkdaySchedules.firstIndex(where: {
+        if calendar.isDate(job.scheduledDate, inSameDayAs: originalDate) {
+            guard job.workflowState == .notStarted, isAssignmentEligible(job) else { return false }
+            if assignment(forJobID: jobID) == nil {
+                synchronizeAssignmentsFromJobs()
+            }
+            guard let current = assignment(forJobID: jobID),
+                  current.status == .scheduled || current.status == .dispatched else { return false }
+            job.assignmentSchedulingMode = updatedJob.assignmentSchedulingMode
+            job.scheduledDate = updatedJob.scheduledDate
+            job.arrivalWindowEnd = updatedJob.arrivalWindowEnd
+            job.completionDeadline = updatedJob.completionDeadline
+            var scheduling = assignmentScheduling(for: job)
+            if job.recurringWorkTemplateID != nil && job.recurrenceSequence > 0 {
+                scheduling.isOccurrenceOverride = true
+            }
+            if current.scheduling != scheduling {
+                // Validate before publishing any date. The engine calls back
+                // synchronously, so defer persistence until both records agree.
+                isMovingJob = true
+                defer { isMovingJob = false }
+                do {
+                    _ = try assignmentEngine.reschedule(
+                        assignmentID: current.id, scheduling: scheduling,
+                        note: "Moved scheduled workday for Job \(job.jobNumber)."
+                    )
+                } catch {
+                    return false
+                }
+            }
+        } else if let dateIndex = job.additionalWorkdaySchedules.firstIndex(where: {
             calendar.isDate($0.scheduledDate, inSameDayAs: originalDate)
         }) {
             var schedule = JobScheduledWorkday(
-                id: jobs[index].additionalWorkdaySchedules[dateIndex].id,
+                id: job.additionalWorkdaySchedules[dateIndex].id,
                 scheduledDate: updatedJob.scheduledDate,
                 schedulingMode: updatedJob.assignmentSchedulingMode,
                 arrivalWindowEnd: updatedJob.arrivalWindowEnd,
                 completionDeadline: updatedJob.completionDeadline
             )
             schedule.normalize(calendar: calendar)
-            jobs[index].additionalWorkdaySchedules[dateIndex] = schedule
-            jobs[index].additionalScheduledDates = jobs[index].additionalWorkdaySchedules.map(\.scheduledDate)
-            jobs[index].normalizeAdditionalScheduledDates(calendar: calendar)
+            job.additionalWorkdaySchedules[dateIndex] = schedule
+            job.additionalScheduledDates = job.additionalWorkdaySchedules.map(\.scheduledDate)
+            job.normalizeAdditionalScheduledDates(calendar: calendar)
         } else {
             return false
         }
-        synchronizeAssignmentsFromJobs()
+        jobs[index] = job
         return true
     }
 
@@ -875,7 +897,8 @@ final class AppDataStore: ObservableObject {
             return
         }
 
-        let scheduling = assignmentScheduling(for: job)
+        var scheduling = assignmentScheduling(for: job)
+        scheduling.isOccurrenceOverride = assignment.scheduling.isOccurrenceOverride
 
         if assignment.scheduling != scheduling {
             do {
@@ -968,7 +991,13 @@ final class AppDataStore: ObservableObject {
         var synchronizedJobs = jobs
         var didChange = false
 
+        // Archived history sorts after active assignments. Replaying it last
+        // must not undo a move when any assignment publishes a new snapshot.
+        let activeJobIDs = Set(assignments.filter { $0.lifecycleStatus == .active }.map(\.jobID))
         for assignment in assignments {
+            if assignment.lifecycleStatus != .active && activeJobIDs.contains(assignment.jobID) {
+                continue
+            }
             guard let index = synchronizedJobs.firstIndex(where: {
                 $0.id == assignment.jobID
             }) else {

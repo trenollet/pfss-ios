@@ -872,6 +872,7 @@ struct JobOccurrenceMoveView: View {
     @EnvironmentObject private var store: AppDataStore
     @Environment(\.dismiss) private var dismiss
     @State private var job: JobRecord
+    @State private var moveFailed = false
     private let originalScheduledDate: Date
 
     init(job: JobRecord) {
@@ -918,6 +919,11 @@ struct JobOccurrenceMoveView: View {
                 }
             }
             .navigationTitle("Move Job")
+            .alert("Couldn’t move this workday", isPresented: $moveFailed) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("The new schedule wasn’t saved. Check the time and reopen the job to review its latest status.")
+            }
             .navigationBarTitleDisplayMode(.inline)
             .onChange(of: job.assignmentSchedulingMode) {
                 prepareFields(for: job.assignmentSchedulingMode)
@@ -935,6 +941,8 @@ struct JobOccurrenceMoveView: View {
                             updatedJob: job
                         ) {
                             dismiss()
+                        } else {
+                            moveFailed = true
                         }
                     }
                     .fontWeight(.semibold)
