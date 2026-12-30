@@ -1323,10 +1323,32 @@ final class PFSSCloudflareBetaManager: ObservableObject {
         let data = try await perform(
             try request(path: "/v1/sync/baseline-records", authenticated: true)
         )
-        let response = try Self.decoder.decode(
-            PFSSCloudflareCanonicalBaseline.self,
-            from: data
-        )
+        return try Self.decodeCanonicalBaseline(data)
+    }
+
+    static func decodeCanonicalBaseline(_ data: Data) throws
+        -> (cursor: Int, operations: [PendingOfflineOperation]) {
+        let response: PFSSCloudflareCanonicalBaseline
+        do {
+            response = try decoder.decode(PFSSCloudflareCanonicalBaseline.self, from: data)
+        } catch DecodingError.keyNotFound(let key, let context) where key.stringValue == "retryAttempts" {
+            // Older server-created invoices omit device retry history. Mirror
+            // the change feed's default only at this read-only wire boundary.
+            guard var page = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  var records = page["records"] as? [[String: Any]] else {
+                throw DecodingError.keyNotFound(key, context)
+            }
+            for index in records.indices {
+                guard var operation = records[index]["operation"] as? [String: Any],
+                      operation["retryAttempts"] == nil else { continue }
+                operation["retryAttempts"] = [Any]()
+                records[index]["operation"] = operation
+            }
+            page["records"] = records
+            response = try decoder.decode(
+                PFSSCloudflareCanonicalBaseline.self, from: JSONSerialization.data(withJSONObject: page)
+            )
+        }
         let operations = response.records.map { record in
             var operation = record.operation
             operation.metadata["remoteRevision"] = record.revision
@@ -2164,8 +2186,11 @@ private final class PFSSCloudSnapshotPublisher {
                 // cursor-stamped cloud snapshot while retaining durable local
                 // intent for reconciliation after the baseline is installed.
                 let bootstrap = try await manager.synchronizationBootstrap()
-                try store.applySynchronizationBaseline(bootstrap.data)
+                // Validate both downloads before replacing local work. A failed
+                // second request must not reinstall the archive on every poll.
                 let canonical = try await manager.synchronizationCanonicalBaseline()
+                try Task.checkCancellation()
+                try store.applySynchronizationBaseline(bootstrap.data)
                 store.applyAuthoritativeCanonicalBaseline(canonical.operations)
                 let recoveredCursor = max(bootstrap.cursor, canonical.cursor)
                 defaults.set(recoveredCursor, forKey: scopedCursorKey)

@@ -801,6 +801,10 @@ extension AppDataStore {
         )
         try? assignmentStore.replaceAll(with: recoverableAssignments)
 
+        // Generated visits may only exist in the template until first edited.
+        // Rebuild them before opening the upload gate, just as on relaunch.
+        materializeRecurringWorkHorizon()
+        _ = reconcilePendingOperationsBeforeUpload(with: recordOperations, staleWindow: .infinity)
         saveSynchronizedRecordRevisions()
         persistAppliedSnapshotWithoutEnqueuingChanges()
     }
@@ -824,6 +828,39 @@ extension AppDataStore {
             }
         }
         return Array(newestByNumber.values)
+    }
+
+    // Two devices moving the same visit independently produce unique event
+    // IDs and timestamps. Require the same prior history, one new scheduling
+    // event and an otherwise identical record before treating it as delivered.
+    private func matchesDeliveredMove(
+        _ candidate: PendingOfflineOperation,
+        local: OfflineRecordMutationPayload,
+        remote: OfflineRecordMutationPayload
+    ) -> Bool {
+        guard candidate.entityType == .assignment, candidate.status == .pending,
+              candidate.attemptCount == 0,
+              let envelope = try? candidate.payload.decode(
+                SynchronizationMutationEnvelope.self, decoder: Self.recordSynchronizationDecoder
+              ), envelope.commandName == "assignment.reschedule",
+              let baseData = envelope.baseRecordData,
+              let base = try? Self.recordSynchronizationDecoder.decode(Assignment.self, from: baseData),
+              var proposed = decodeRemote(Assignment.self, local),
+              let delivered = decodeRemote(Assignment.self, remote),
+              base.id == proposed.id, proposed.id == candidate.entityID,
+              base.scheduling != proposed.scheduling,
+              proposed.history.events.count == base.history.events.count + 1,
+              proposed.history.events.dropLast().elementsEqual(base.history.events),
+              delivered.history.events.dropLast().elementsEqual(base.history.events),
+              var event = proposed.history.events.last, event.type == .schedulingUpdated,
+              let accepted = delivered.history.events.last else { return false }
+
+        event.id = accepted.id
+        event.timestamp = accepted.timestamp
+        guard event == accepted else { return false }
+        proposed.updatedDate = delivered.updatedDate
+        proposed.history = delivered.history
+        return proposed == delivered
     }
 
     /// Reconciles durable device intent against authoritative changes pulled
@@ -856,9 +893,10 @@ extension AppDataStore {
                     candidate.payload,
                     decoder: Self.recordSynchronizationDecoder
                 ) else { continue }
-                let isIdentical = localMutation.recordData == remoteMutation.recordData
-                let isStale = candidate.createdAt.addingTimeInterval(staleWindow)
-                    <= remote.updatedAt
+                let isIdentical = localMutation.recordData == remoteMutation.recordData ||
+                    matchesDeliveredMove(candidate, local: localMutation, remote: remoteMutation)
+                let isStale = staleWindow.isFinite &&
+                    candidate.createdAt.addingTimeInterval(staleWindow) <= remote.updatedAt
                 guard isIdentical || isStale else { continue }
 
                 try? offlineOperationQueue.mutate(id: candidate.id) { operation in

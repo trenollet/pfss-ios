@@ -39,7 +39,7 @@ struct DispatchBoardEngine {
             }
             .sorted(by: stableEmployeeOrder)
 
-        let relevantAssignments = assignments
+        let relevantAssignments = Assignment.forPlanning(assignments)
             .filter {
                 $0.lifecycleStatus == .active &&
                 $0.status.isActive &&

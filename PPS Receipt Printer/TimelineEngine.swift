@@ -28,7 +28,13 @@ struct OperationsTimelineEngine {
             uniqueKeysWithValues: assignments.map { ($0.id, $0) }
         )
         let assignmentsByJobID = Dictionary(
-            uniqueKeysWithValues: assignments.map { ($0.jobID, $0) }
+            Assignment.forPlanning(assignments).map { ($0.jobID, $0) },
+            uniquingKeysWith: { first, second in
+                if first.lifecycleStatus != second.lifecycleStatus {
+                    return first.lifecycleStatus == .active ? first : second
+                }
+                return first.updatedDate >= second.updatedDate ? first : second
+            }
         )
         let employeesByID = Dictionary(
             uniqueKeysWithValues: employees.map { ($0.id, $0) }

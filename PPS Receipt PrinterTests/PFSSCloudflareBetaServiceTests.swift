@@ -619,6 +619,65 @@ final class PFSSCloudflareBetaServiceTests: XCTestCase {
         XCTAssertTrue(target.offlineOperationQueue.operations.isEmpty)
     }
 
+    func testBaselineAcceptsLegacyInvoiceWithoutRetryHistoryButRequiresPayload() throws {
+        let operation = PendingOfflineOperation(
+            type: .recordMutation, entityType: .invoice, entityID: UUID(),
+            actionName: "upsertRecord",
+            payload: OfflineOperationPayload(contentType: "application/json", body: Data("{}".utf8)),
+            status: .synchronized
+        )
+        let encoded = try AppDataStore.recordSynchronizationEncoder.encode(operation)
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        legacy.removeValue(forKey: "retryAttempts")
+        func page() throws -> Data {
+            try JSONSerialization.data(withJSONObject: [
+                "cursor": 17, "records": [["revision": "r17", "operation": legacy]]
+            ])
+        }
+        let result = try PFSSCloudflareBetaManager.decodeCanonicalBaseline(page())
+        XCTAssertEqual(result.cursor, 17)
+        let restored = try XCTUnwrap(result.operations.first)
+        XCTAssertEqual(restored.id, operation.id)
+        XCTAssertEqual(restored.payload, operation.payload)
+        XCTAssertTrue(restored.retryAttempts.isEmpty)
+        XCTAssertEqual(restored.metadata["remoteRevision"], "r17")
+        legacy.removeValue(forKey: "payload")
+        XCTAssertThrowsError(try PFSSCloudflareBetaManager.decodeCanonicalBaseline(page()))
+    }
+
+    func testBootstrapRecognizesSameMoveFromAnotherDeviceOnly() throws {
+        let time = Date(timeIntervalSince1970: 1_800_000_000)
+        let base = makeSynchronizationAssignment(number: "QA-MOVE", updatedAt: time)
+        func move(_ seconds: Double, days: Double) -> Assignment {
+            var result = base
+            result.updatedDate = time.addingTimeInterval(seconds)
+            result.scheduling.serviceDate = time.addingTimeInterval(86400 * days)
+            result.history.append(AssignmentHistoryEvent(
+                type: .schedulingUpdated, title: "Assignment rescheduled", timestamp: result.updatedDate
+            ))
+            return result
+        }
+        func device(_ value: Assignment) throws -> AppDataStore {
+            let store = AppDataStore(offlineSynchronizationMode: .queueRemoteOperations, persistenceEnabled: false)
+            store.enqueueRecordMutation(
+                entityType: .assignment, entityID: base.id, value: value,
+                baseRecordData: try AppDataStore.recordSynchronizationEncoder.encode(base)
+            )
+            return store
+        }
+        let local = try device(move(10, days: 2))
+        let different = try device(move(10, days: 3))
+        let remote = try device(move(31, days: 2))
+        var receipt = try XCTUnwrap(remote.offlineOperationQueue.operations.first)
+        receipt.metadata["remoteRevision"] = "r2"
+        for store in [local, different] {
+            store.applyAuthoritativeCanonicalBaseline([receipt])
+        }
+        XCTAssertEqual(local.offlineOperationQueue.operations.first?.status, .synchronized)
+        XCTAssertEqual(different.offlineOperationQueue.operations.first?.status, .pending)
+        XCTAssertEqual(local.assignmentStore.assignments.first?.updatedDate, time.addingTimeInterval(31))
+    }
+
     func testCanonicalBaselineRemovesArchiveOnlySynchronizedRecords() throws {
         let target = AppDataStore(
             offlineSynchronizationMode: .queueRemoteOperations,

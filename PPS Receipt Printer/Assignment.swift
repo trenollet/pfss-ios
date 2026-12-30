@@ -163,3 +163,35 @@ enum AssignmentValidationIssue: String, Codable, Hashable {
     case invalidScheduling = "The assignment scheduling constraints are incomplete or invalid."
     case invalidCrew = "The assignment crew is incomplete or invalid."
 }
+
+extension Assignment {
+    /// Multiple devices can independently generate the same recurring visit.
+    /// Keep every stored record, but plan and edit its newest copy only when
+    /// the older row is an untouched placeholder for the same crew.
+    static func forPlanning(_ records: [Assignment]) -> [Assignment] {
+        let recurring = records.filter {
+            $0.lifecycleStatus == .active && $0.creationSource == .recurringWork
+        }
+        let byJob = Dictionary(grouping: recurring, by: \.jobID)
+        return records.filter { row in
+            guard row.creationSource == .recurringWork, row.lifecycleStatus == .active,
+                  row.status == .scheduled, row.history.events.count == 1,
+                  row.history.events.first?.type == .created,
+                  row.fieldNotes.isEmpty, row.dispatchNotes.isEmpty,
+                  row.crew.members.allSatisfy({ $0.laborMinutes == 0 && $0.note.isEmpty }),
+                  let siblings = byJob[row.jobID], siblings.count > 1 else { return true }
+            return !siblings.contains { other in
+                guard other.id != row.id, other.siteID == row.siteID,
+                      other.customerNumber == row.customerNumber,
+                      other.primaryTechnicianID == row.primaryTechnicianID,
+                      Set(other.supportingTechnicianIDs) == Set(row.supportingTechnicianIDs),
+                      other.createdDate > row.createdDate ||
+                        (other.createdDate == row.createdDate && other.id.uuidString < row.id.uuidString)
+                else { return false }
+                return other.scheduling == row.scheduling ||
+                    other.scheduling.isOccurrenceOverride == true ||
+                    other.history.events.contains { $0.type == .schedulingUpdated }
+            }
+        }
+    }
+}

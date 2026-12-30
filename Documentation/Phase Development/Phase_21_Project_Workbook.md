@@ -488,3 +488,16 @@ synthetic move from December 29 at 8 AM to December 31 at 8:30 AM Central.
 Retries returned the same revisions. A fresh read showed both new times,
 and replaying the change feed in the simulator preserved the move and
 cleared the pending operations. No Worker deployment or migration was needed.
+
+### Builds 21.1.72 and 21.1.73 — Initial sync and My Day
+
+Build 21.1.72 accepts older Cloudflare records missing retry history during
+initial sync. Both downloads must succeed before the archive replaces
+local work. Recovery recognizes matching reschedules from two devices
+when only their generated event IDs and timestamps differ.
+
+Build 21.1.73 handles duplicate recurring assignments in planning and
+rescheduling without deleting history. My Day uses the earliest planned
+start for a job with multiple stops. The simulator passed 405 tests,
+including the January 1 duplicate assignment regression. Navigation to
+January 1 was also confirmed on the iPad Pro and iPad mini.

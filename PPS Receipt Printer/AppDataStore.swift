@@ -844,7 +844,7 @@ final class AppDataStore: ObservableObject {
     // MARK: - Assignment Integration
 
     func assignment(forJobID jobID: UUID) -> Assignment? {
-        assignmentEngine.assignmentsForJob(jobID)
+        Assignment.forPlanning(assignmentEngine.assignmentsForJob(jobID))
             .first { $0.lifecycleStatus == .active }
     }
 
@@ -987,7 +987,8 @@ final class AppDataStore: ObservableObject {
 
     /// Keeps the established Job-based scheduling and My Day screens aligned
     /// while Assignment remains the authoritative operational record.
-    private func synchronizeJobsFromAssignments(_ assignments: [Assignment]) {
+    private func synchronizeJobsFromAssignments(_ records: [Assignment]) {
+        let assignments = Assignment.forPlanning(records)
         var synchronizedJobs = jobs
         var didChange = false
 

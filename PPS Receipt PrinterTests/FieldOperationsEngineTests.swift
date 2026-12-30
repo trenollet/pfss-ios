@@ -726,6 +726,59 @@ final class FieldOperationsEngineTests: XCTestCase {
 
     // MARK: - Fixtures
 
+    func testJanuaryFirstDuplicateRecurringAssignmentsCanOpenAndMove() throws {
+        let friday = try XCTUnwrap(calendar.date(from: DateComponents(
+            year: 2027, month: 1, day: 1, hour: 7, minute: 30
+        )))
+        let monday = try XCTUnwrap(calendar.date(byAdding: .day, value: 3, to: friday))
+        let employee = EmployeeRecord(
+            id: technicianID, firstName: "Test", lastName: "Technician", role: .technician,
+            defaultStartMinutes: 420, defaultEndMinutes: 1020, lunchDurationMinutes: 30,
+            workingDays: [.friday, .monday], isActive: true, lifecycleStatus: .active
+        )
+        let store = AppDataStore(persistenceEnabled: false)
+        var job = makeJob()
+        job.scheduledDate = friday
+        job.assignmentSchedulingMode = .fixedTime
+        store.addJob(job)
+        var current = try XCTUnwrap(store.assignment(forJobID: job.id))
+        current.creationSource = .recurringWork
+        current.assignmentNumber = "ASN-002"
+        var old = current
+        old.id = UUID()
+        old.assignmentNumber = "ASN-001"
+        old.createdDate = current.createdDate.addingTimeInterval(-86400)
+        old.updatedDate = old.createdDate
+        func plan(_ day: Date) -> DailyPlan {
+            store.dailyPlan(for: employee, on: day, calendar: calendar)
+        }
+        // Two intentional manual stops must remain in the plan. My Day
+        // still needs a safe, deterministic single start for the job card.
+        var split = old
+        split.creationSource = .manual
+        split.scheduling.fixedStartDate = friday.addingTimeInterval(3 * 3600)
+        try store.assignmentStore.replaceAll(with: [split, current])
+        XCTAssertEqual(plan(friday).assignmentItems.count, 2)
+        XCTAssertEqual(plan(friday).earliestStartByJobID[job.id], friday)
+        for rows in [[old, current], [current, old]] {
+            try store.assignmentStore.replaceAll(with: rows)
+            XCTAssertEqual(plan(friday).assignmentItems.compactMap(\.assignmentID), [current.id])
+            XCTAssertEqual(store.assignment(forJobID: job.id)?.id, current.id)
+        }
+        job.scheduledDate = monday
+        XCTAssertTrue(store.updateJobWorkdaySchedule(jobID: job.id, originalDate: friday, updatedJob: job))
+        try store.assignmentStore.replaceAll(with: store.assignmentStore.assignments)
+        XCTAssertEqual(store.jobs.first?.scheduledDate, monday)
+        XCTAssertTrue(plan(friday).assignmentItems.isEmpty)
+        XCTAssertEqual(plan(monday).assignmentItems.compactMap(\.assignmentID), [current.id])
+        XCTAssertEqual(store.assignmentStore.assignment(id: old.id), old)
+        XCTAssertEqual(store.assignmentStore.assignments.count, 2)
+        var third = old
+        third.id = UUID()
+        third.assignmentNumber = "ASN-003"
+        XCTAssertThrowsError(try store.assignmentStore.add(third))
+    }
+
     private func makeJob(
         workflowState: JobWorkflowState = .notStarted,
         status: JobStatus = .scheduled

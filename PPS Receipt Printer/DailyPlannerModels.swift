@@ -222,6 +222,13 @@ struct DailyPlan: Codable, Hashable {
         items.filter { $0.kind == .assignment }
     }
 
+    /// My Day shows one card per job, even for deliberately split assignments.
+    var earliestStartByJobID: [UUID: Date] {
+        Dictionary(assignmentItems.compactMap { item in
+            item.jobID.map { ($0, item.serviceStart) }
+        }, uniquingKeysWith: min)
+    }
+
     var lunchItem: DailyPlanItem? {
         items.first { $0.kind == .lunch }
     }

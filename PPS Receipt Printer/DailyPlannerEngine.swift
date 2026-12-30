@@ -77,7 +77,7 @@ struct DailyPlannerEngine {
             )
         }
 
-        let relevantAssignments = assignments
+        let relevantAssignments = Assignment.forPlanning(assignments)
             .filter { isPlannable($0, for: technician) }
             .filter { occurs($0, on: planningDate) }
 

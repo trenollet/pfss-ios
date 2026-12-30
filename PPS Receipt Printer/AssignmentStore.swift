@@ -116,10 +116,16 @@ final class AssignmentStore: ObservableObject {
             throw AssignmentStoreError.duplicateAssignmentNumber(assignment.assignmentNumber)
         }
 
+        // Permit an edit of the one effective assignment without allowing
+        // insertion, reactivation or reassignment of another active duplicate.
+        let sameJob = assignments.filter { $0.jobID == current.jobID && $0.isOperationallyActive }
+        let editsExistingVisit = current.jobID == assignment.jobID &&
+            current.isOperationallyActive && sameJob.count > 1 &&
+            Assignment.forPlanning(sameJob).map(\.id) == [current.id]
         try validate(
             assignment,
             excludingAssignmentID: assignment.id,
-            allowMultipleActiveAssignmentsForJob: allowMultipleActiveAssignmentsForJob
+            allowMultipleActiveAssignmentsForJob: allowMultipleActiveAssignmentsForJob || editsExistingVisit
         )
 
         var replacement = assignment

@@ -386,12 +386,7 @@ struct TechnicianDailyAgendaView: View {
             for: currentEmployee,
             on: selectedDate
         )
-        return Dictionary(
-            uniqueKeysWithValues: plan.assignmentItems.compactMap { item in
-                guard let jobID = item.jobID else { return nil }
-                return (jobID, item.serviceStart)
-            }
-        )
+        return plan.earliestStartByJobID
     }
 
     private func plannedStart(for job: JobRecord) -> Date {
@@ -2084,12 +2079,13 @@ struct TechnicianDailyAgendaView: View {
             )
 
             let jobsByID = Dictionary(
-                uniqueKeysWithValues: activeJobs.map { ($0.id, $0) }
+                activeJobs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
             )
-            let routeOrderedJobs = routePlan.stops.compactMap {
-                jobsByID[$0.jobID]
+            var routedJobIDs = Set<UUID>()
+            let routeOrderedJobs = routePlan.stops.compactMap { stop -> JobRecord? in
+                guard routedJobIDs.insert(stop.jobID).inserted else { return nil }
+                return jobsByID[stop.jobID]
             }
-            let routedJobIDs = Set(routeOrderedJobs.map(\.id))
             let remainingActiveJobs = activeJobs.filter {
                 !routedJobIDs.contains($0.id)
             }
@@ -2106,9 +2102,8 @@ struct TechnicianDailyAgendaView: View {
                 includeBuffersInPlannedTime: settings.includeBuffersInRouteTime
             )
             let optimizedStarts = Dictionary(
-                uniqueKeysWithValues: routePlan.stops.map {
-                    ($0.jobID, $0.serviceStartDate)
-                }
+                routePlan.stops.map { ($0.jobID, $0.serviceStartDate) },
+                uniquingKeysWith: min
             )
 
             await MainActor.run {
